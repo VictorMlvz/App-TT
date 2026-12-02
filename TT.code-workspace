@@ -1,0 +1,35 @@
+{
+  "folders": [
+    {
+      "name": "Mobile App (React Native)",
+      "path": "./mobile"
+    },
+    {
+      "name": "Backend (Python)",
+      "path": "./backend"
+    },
+    {
+      "name": "Firmware (ESP32)",
+      "path": "./firmware"
+    },
+    {
+      "name": "Documentation",
+      "path": "./docs"
+    }
+  ],
+  "settings": {
+    "editor.formatOnSave": true,
+    "files.exclude": {
+      "**/node_modules": true,
+      "**/.pio": true
+    },
+    "search.exclude": {
+      "**/node_modules": true,
+      "**/.pio": true
+    },
+    "files.watcherExclude": {
+      "**/node_modules/**": true,
+      "**/.pio/**": true
+    }
+  }
+}
