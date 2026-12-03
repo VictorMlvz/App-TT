@@ -48,6 +48,8 @@ export function useWebSocket(
   const [currentUrl, setCurrentUrl] = useState<string | undefined>(url);
   const [status, setStatus] = useState<WebSocketStatus>('disconnected');
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [lastMessage, setLastMessage] = useState<any>(null);
+  const [lastMessageSequence, setLastMessageSequence] = useState(0);
 
   const updateStatus = useCallback((nextStatus: WebSocketStatus) => {
     statusRef.current = nextStatus;
@@ -183,6 +185,10 @@ export function useWebSocket(
         try {
           const data = JSON.parse(event.data);
           console.log('[WebSocket] Mensaje recibido:', data);
+          if (mountedRef.current) {
+            setLastMessage(data);
+            setLastMessageSequence(sequence => sequence + 1);
+          }
           onMessageRef.current?.(data);
         } catch (error) {
           console.error('[WebSocket] Error parseando mensaje:', error);
@@ -297,6 +303,8 @@ export function useWebSocket(
   return {
     status,
     errorMessage,
+    lastMessage,
+    lastMessageSequence,
     isConnected: status === 'connected',
     isConnecting: status === 'connecting',
     connect,

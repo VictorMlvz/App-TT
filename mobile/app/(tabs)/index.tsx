@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { View, Text, StyleSheet, ScrollView, TouchableOpacity, TextInput } from 'react-native';
+import React, { useRef, useState } from 'react';
+import { View, Text, StyleSheet, ScrollView, TouchableOpacity, TextInput, GestureResponderEvent } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Play, Pause, Square, RotateCw, Wifi, WifiOff, Lightbulb } from 'lucide-react-native';
@@ -34,6 +34,26 @@ export default function ManualControl() {
     { name: 'Muñeca 2', angle: 0, min: -90, max: 90 },
   ]);
 
+  const sliderWidths = useRef<Record<number, number>>({});
+
+  const setJointAngle = (index: number, angle: number) => {
+    setJoints(prev => {
+      const joint = prev[index];
+      if (!joint) return prev;
+
+      const boundedAngle = Math.max(joint.min, Math.min(joint.max, angle));
+      const nextAngle = Math.round(boundedAngle * 10) / 10;
+
+      if (nextAngle === joint.angle) return prev;
+
+      const updated = prev.map((item, i) =>
+        i === index ? { ...item, angle: nextAngle } : item
+      );
+      send({ cmd: 'move', joint: index, angle: nextAngle });
+      return updated;
+    });
+  };
+
   const updateJointAngle = (index: number, delta: number) => {
     setJoints(prev => {
       const updated = prev.map((joint, i) => {
@@ -41,6 +61,30 @@ export default function ManualControl() {
         return { ...joint, angle: Math.max(joint.min, Math.min(joint.max, joint.angle + delta)) };
       });
       send({ cmd: 'move', joint: index, angle: updated[index].angle });
+      return updated;
+    });
+  };
+
+  const updateJointFromTouch = (index: number, event: GestureResponderEvent) => {
+    const width = sliderWidths.current[index];
+    const locationX = event.nativeEvent.locationX;
+
+    if (!width || !Number.isFinite(locationX)) return;
+
+    setJoints(prev => {
+      const joint = prev[index];
+      if (!joint) return prev;
+
+      const percentage = Math.max(0, Math.min(1, locationX / width));
+      const angle = joint.min + percentage * (joint.max - joint.min);
+      const nextAngle = Math.round(angle * 10) / 10;
+
+      if (nextAngle === joint.angle) return prev;
+
+      const updated = prev.map((item, i) =>
+        i === index ? { ...item, angle: nextAngle } : item
+      );
+      send({ cmd: 'move', joint: index, angle: nextAngle });
       return updated;
     });
   };
@@ -198,15 +242,26 @@ export default function ManualControl() {
               </View>
 
               <View style={styles.jointControls}>
+                <TouchableOpacity style={styles.jointButton} onPress={() => updateJointAngle(index, -10)}>
+                  <Text style={styles.jointButtonText}>-10°</Text>
+                </TouchableOpacity>
                 <TouchableOpacity style={styles.jointButton} onPress={() => updateJointAngle(index, -5)}>
                   <Text style={styles.jointButtonText}>-5°</Text>
                 </TouchableOpacity>
-                <TouchableOpacity style={styles.jointButton} onPress={() => updateJointAngle(index, -1)}>
-                  <Text style={styles.jointButtonText}>-1°</Text>
-                </TouchableOpacity>
 
                 <View style={styles.jointSliderContainer}>
-                  <View style={styles.jointSlider}>
+                  <View
+                    style={styles.jointSlider}
+                    onLayout={(event) => {
+                      sliderWidths.current[index] = event.nativeEvent.layout.width;
+                    }}
+                    onStartShouldSetResponder={() => true}
+                    onMoveShouldSetResponder={() => true}
+                    onResponderTerminationRequest={() => false}
+                    onResponderGrant={(event) => updateJointFromTouch(index, event)}
+                    onResponderMove={(event) => updateJointFromTouch(index, event)}
+                    hitSlop={{ top: 12, bottom: 12, left: 8, right: 8 }}
+                  >
                     <View
                       style={[
                         styles.jointSliderFill,
@@ -222,11 +277,11 @@ export default function ManualControl() {
                   </View>
                 </View>
 
-                <TouchableOpacity style={styles.jointButton} onPress={() => updateJointAngle(index, 1)}>
-                  <Text style={styles.jointButtonText}>+1°</Text>
-                </TouchableOpacity>
                 <TouchableOpacity style={styles.jointButton} onPress={() => updateJointAngle(index, 5)}>
                   <Text style={styles.jointButtonText}>+5°</Text>
+                </TouchableOpacity>
+                <TouchableOpacity style={styles.jointButton} onPress={() => updateJointAngle(index, 10)}>
+                  <Text style={styles.jointButtonText}>+10°</Text>
                 </TouchableOpacity>
               </View>
 
@@ -384,10 +439,10 @@ const styles = StyleSheet.create({
   jointButtonText: { fontSize: 12, fontWeight: '600', color: '#374151' },
   jointSliderContainer: { flex: 1, marginHorizontal: 15 },
   jointSlider: {
-    height: 6,
-    backgroundColor: '#E5E7EB',
-    borderRadius: 3,
-    position: 'relative',
+    height: 28,
+    backgroundColor: 'transparent',
+    borderRadius: 14,
+    justifyContent: 'center',
   },
   jointSliderFill: {
     height: 6,
@@ -395,6 +450,7 @@ const styles = StyleSheet.create({
     borderRadius: 3,
     position: 'absolute',
     left: 0,
+    top: 11,
   },
   jointSliderThumb: {
     width: 20,
@@ -402,7 +458,7 @@ const styles = StyleSheet.create({
     backgroundColor: '#2563EB',
     borderRadius: 10,
     position: 'absolute',
-    top: -7,
+    top: 4,
     marginLeft: -10,
     borderWidth: 2,
     borderColor: 'white',

@@ -11,6 +11,8 @@ interface WebSocketContextType {
   disconnect: () => void;
   reconnect: () => void;
   error: string | null;
+  lastMessage: any;
+  lastMessageSequence: number;
 }
 
 const WebSocketContext = createContext<WebSocketContextType | undefined>(undefined);
@@ -49,6 +51,8 @@ export function WebSocketProvider({
         disconnect: ws.disconnect,
         reconnect: ws.reconnect,
         error,
+        lastMessage: ws.lastMessage,
+        lastMessageSequence: ws.lastMessageSequence,
       }}
     >
       {children}

@@ -1,85 +1,127 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { View, Text, StyleSheet, TouchableOpacity, ScrollView } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Home, Play, CircleCheck as CheckCircle, TriangleAlert as AlertTriangle, RefreshCw } from 'lucide-react-native';
+import { useWebSocketContext } from '@/contexts/WebSocketContext';
 
-interface HomingStatus {
-  joint: string;
-  status: 'pending' | 'running' | 'completed' | 'error';
-  progress: number;
-}
+type HomingProcessState = 'idle' | 'sending' | 'completed' | 'error';
+
+const SERVOMOTORS = ['Base', 'Hombro', 'Codo', 'Muñeca', 'Gripper'];
 
 export default function HomingScreen() {
-  const [isHoming, setIsHoming] = useState(false);
-  const [homingStatus, setHomingStatus] = useState<HomingStatus[]>([
-    { joint: 'Base', status: 'pending', progress: 0 },
-    { joint: 'Hombro', status: 'pending', progress: 0 },
-    { joint: 'Codo', status: 'pending', progress: 0 },
-    { joint: 'Muñeca 1', status: 'pending', progress: 0 },
-    { joint: 'Muñeca 2', status: 'pending', progress: 0 },
-    { joint: 'Gripper', status: 'pending', progress: 0 },
-  ]);
+  const {
+    isConnected,
+    isConnecting,
+    sendCommand,
+    lastMessage,
+    lastMessageSequence,
+  } = useWebSocketContext();
 
-  const startHoming = async () => {
-    setIsHoming(true);
+  const [processState, setProcessState] = useState<HomingProcessState>('idle');
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const operationStartSequence = useRef<number>(0);
 
-    // Simular proceso de homing secuencial
-    for (let i = 0; i < homingStatus.length; i++) {
-      // Marcar como ejecutándose
-      setHomingStatus(prev => prev.map((item, index) =>
-        index === i ? { ...item, status: 'running', progress: 0 } : item
-      ));
+  const startHoming = () => {
+    setErrorMessage(null);
 
-      // Simular progreso
-      for (let progress = 0; progress <= 100; progress += 20) {
-        await new Promise(resolve => setTimeout(resolve, 200));
-        setHomingStatus(prev => prev.map((item, index) =>
-          index === i ? { ...item, progress } : item
-        ));
-      }
-
-      // Marcar como completado
-      setHomingStatus(prev => prev.map((item, index) =>
-        index === i ? { ...item, status: 'completed', progress: 100 } : item
-      ));
+    if (!isConnected) {
+      setProcessState('error');
+      setErrorMessage(
+        isConnecting
+          ? 'Conectando con el backend. Estado del hardware desconocido.'
+          : 'Sin comunicación con el backend. Estado del hardware desconocido.'
+      );
+      return;
     }
 
-    setIsHoming(false);
+    operationStartSequence.current = lastMessageSequence;
+    setProcessState('sending');
+
+    const sent = sendCommand({ cmd: 'homing' });
+    if (!sent) {
+      setProcessState('error');
+      setErrorMessage('No se pudo enviar el comando. Estado del hardware desconocido.');
+    }
   };
 
   const resetHoming = () => {
-    setHomingStatus(prev => prev.map(item => ({
-      ...item,
-      status: 'pending',
-      progress: 0
-    })));
+    operationStartSequence.current = lastMessageSequence;
+    setProcessState('idle');
+    setErrorMessage(null);
   };
 
-  const getStatusIcon = (status: string) => {
-    switch (status) {
+  useEffect(() => {
+    if (processState !== 'sending') return;
+
+    // Ignora cualquier payload recibido antes de iniciar esta operación.
+    if (lastMessageSequence <= operationStartSequence.current) return;
+
+    if (lastMessage?.status === 'error') {
+      setProcessState('error');
+      setErrorMessage(
+        lastMessage.message || lastMessage.msg || 'El backend informó un error durante el homing.'
+      );
+      return;
+    }
+
+    if (
+      lastMessage?.status === 'ok' &&
+      lastMessage?.cmd === 'homing' &&
+      lastMessage?.esp_response?.status === 'error'
+    ) {
+      setProcessState('error');
+      setErrorMessage(
+        lastMessage.esp_response.msg || 'El ESP32 informó un error durante el homing.'
+      );
+      return;
+    }
+
+    if (
+      lastMessage?.status === 'ok' &&
+      lastMessage?.cmd === 'homing' &&
+      lastMessage?.esp_response?.status === 'homing_complete'
+    ) {
+      setProcessState('completed');
+      setErrorMessage(null);
+    }
+  }, [lastMessage, lastMessageSequence, processState]);
+
+  useEffect(() => {
+    if (processState === 'sending' && !isConnected) {
+      setProcessState('error');
+      setErrorMessage('Se perdió la comunicación con el backend. Estado del hardware desconocido.');
+    }
+  }, [isConnected, processState]);
+
+  const getProcessIcon = () => {
+    if (processState === 'completed') {
+      return <CheckCircle size={20} color="#10B981" />;
+    }
+    if (processState === 'error') {
+      return <AlertTriangle size={20} color="#EF4444" />;
+    }
+    return <View style={styles.pendingDot} />;
+  };
+
+  const getProcessText = () => {
+    switch (processState) {
+      case 'sending':
+        return 'Enviando instrucción al sistema...';
       case 'completed':
-        return <CheckCircle size={20} color="#10B981" />;
-      case 'running':
-        return <RefreshCw size={20} color="#F59E0B" />;
+        return 'Homing completado por el hardware';
       case 'error':
-        return <AlertTriangle size={20} color="#EF4444" />;
+        return 'Error de comunicación o ejecución';
       default:
-        return <View style={styles.pendingDot} />;
+        return 'Esperando iniciar homing';
     }
   };
 
-  const getStatusColor = (status: string) => {
-    switch (status) {
-      case 'completed':
-        return '#10B981';
-      case 'running':
-        return '#F59E0B';
-      case 'error':
-        return '#EF4444';
-      default:
-        return '#E5E7EB';
-    }
+  const getProcessColor = () => {
+    if (processState === 'completed') return '#10B981';
+    if (processState === 'error') return '#EF4444';
+    if (processState === 'sending') return '#F59E0B';
+    return '#E5E7EB';
   };
 
   return (
@@ -98,10 +140,10 @@ export default function HomingScreen() {
         <View style={styles.infoCard}>
           <AlertTriangle size={24} color="#F59E0B" />
           <View style={styles.infoText}>
-            <Text style={styles.infoTitle}>Proceso de Calibración</Text>
+            <Text style={styles.infoTitle}>Proceso de Homing</Text>
             <Text style={styles.infoDescription}>
-              El homing calibra cada articulación a su posición de referencia.
-              Este proceso es necesario después de encender el sistema.
+              La instrucción se envía al backend y al ESP32. El estado se actualiza
+              únicamente mediante la confirmación real del hardware.
             </Text>
           </View>
         </View>
@@ -110,18 +152,18 @@ export default function HomingScreen() {
           <TouchableOpacity
             style={[
               styles.homingButton,
-              { backgroundColor: isHoming ? '#6B7280' : '#2563EB' }
+              { backgroundColor: processState === 'sending' ? '#6B7280' : '#2563EB' }
             ]}
             onPress={startHoming}
-            disabled={isHoming}
+            disabled={processState === 'sending'}
           >
             <Play size={24} color="white" />
             <Text style={styles.homingButtonText}>
-              {isHoming ? 'Ejecutando Homing...' : 'Iniciar Homing'}
+              {processState === 'sending' ? 'Enviando Homing...' : 'Iniciar Homing'}
             </Text>
           </TouchableOpacity>
 
-          {!isHoming && (
+          {processState !== 'sending' && (
             <TouchableOpacity
               style={styles.resetButton}
               onPress={resetHoming}
@@ -132,64 +174,57 @@ export default function HomingScreen() {
           )}
         </View>
 
-        <Text style={styles.sectionTitle}>Estado de las Articulaciones</Text>
+        {errorMessage && (
+          <View style={styles.errorCard}>
+            <AlertTriangle size={20} color="#EF4444" />
+            <Text style={styles.errorText}>{errorMessage}</Text>
+          </View>
+        )}
 
-        {homingStatus.map((item, index) => (
-          <View key={item.joint} style={styles.jointCard}>
+        <Text style={styles.sectionTitle}>Servomotores</Text>
+
+        {SERVOMOTORS.map((name) => (
+          <View key={name} style={styles.jointCard}>
             <View style={styles.jointHeader}>
               <View style={styles.jointInfo}>
-                <Text style={styles.jointName}>{item.joint}</Text>
+                <Text style={styles.jointName}>{name}</Text>
                 <Text style={styles.jointStatus}>
-                  {item.status === 'pending' && 'Esperando'}
-                  {item.status === 'running' && 'Calibrando...'}
-                  {item.status === 'completed' && 'Completado'}
-                  {item.status === 'error' && 'Error'}
+                  {processState === 'completed'
+                    ? 'Confirmación global recibida'
+                    : processState === 'sending'
+                      ? 'Esperando confirmación global'
+                      : processState === 'error'
+                        ? 'Estado desconocido'
+                        : 'Esperando'}
                 </Text>
               </View>
-              {getStatusIcon(item.status)}
-            </View>
-
-            <View style={styles.progressContainer}>
-              <View style={styles.progressBar}>
-                <View
-                  style={[
-                    styles.progressFill,
-                    {
-                      width: `${item.progress}%`,
-                      backgroundColor: getStatusColor(item.status)
-                    }
-                  ]}
-                />
-              </View>
-              <Text style={styles.progressText}>{item.progress}%</Text>
+              {processState === 'completed'
+                ? <CheckCircle size={20} color="#10B981" />
+                : processState === 'error'
+                  ? <AlertTriangle size={20} color="#EF4444" />
+                  : <View style={styles.pendingDot} />}
             </View>
           </View>
         ))}
 
         <View style={styles.summaryCard}>
-          <Text style={styles.summaryTitle}>Resumen del Sistema</Text>
+          <Text style={styles.summaryTitle}>Estado del Sistema</Text>
 
           <View style={styles.summaryRow}>
-            <Text style={styles.summaryLabel}>Estado General:</Text>
-            <Text style={[
-              styles.summaryValue,
-              { color: homingStatus.every(item => item.status === 'completed') ? '#10B981' : '#F59E0B' }
-            ]}>
-              {homingStatus.every(item => item.status === 'completed') ? 'Calibrado' : 'Pendiente'}
+            <Text style={styles.summaryLabel}>Comunicación:</Text>
+            <Text style={[styles.summaryValue, { color: isConnected ? '#10B981' : '#EF4444' }]}>
+              {isConnected ? 'Conectada' : 'Desconectada'}
             </Text>
           </View>
 
           <View style={styles.summaryRow}>
-            <Text style={styles.summaryLabel}>Articulaciones OK:</Text>
-            <Text style={styles.summaryValue}>
-              {homingStatus.filter(item => item.status === 'completed').length} / {homingStatus.length}
+            <Text style={styles.summaryLabel}>Homing:</Text>
+            <Text style={[styles.summaryValue, { color: getProcessColor() }]}>
+              {getProcessText()}
             </Text>
           </View>
 
-          <View style={styles.summaryRow}>
-            <Text style={styles.summaryLabel}>Tiempo Estimado:</Text>
-            <Text style={styles.summaryValue}>~2-3 minutos</Text>
-          </View>
+          {getProcessIcon()}
         </View>
       </ScrollView>
     </View>
@@ -315,28 +350,6 @@ const styles = StyleSheet.create({
     borderRadius: 10,
     backgroundColor: '#E5E7EB',
   },
-  progressContainer: {
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
-  progressBar: {
-    flex: 1,
-    height: 6,
-    backgroundColor: '#E5E7EB',
-    borderRadius: 3,
-    marginRight: 12,
-  },
-  progressFill: {
-    height: '100%',
-    borderRadius: 3,
-  },
-  progressText: {
-    fontSize: 12,
-    color: '#6B7280',
-    fontWeight: '600',
-    minWidth: 35,
-    textAlign: 'right',
-  },
   summaryCard: {
     backgroundColor: 'white',
     borderRadius: 12,
@@ -368,5 +381,18 @@ const styles = StyleSheet.create({
     fontSize: 14,
     fontWeight: '600',
     color: '#1F2937',
+  },
+  errorCard: {
+    backgroundColor: '#FEE2E2',
+    borderRadius: 12,
+    padding: 16,
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginBottom: 24,
+  },
+  errorText: {
+    color: '#B91C1C',
+    fontSize: 14,
+    marginLeft: 8,
   },
 });
