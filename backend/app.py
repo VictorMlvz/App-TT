@@ -54,7 +54,7 @@ async def handle_client(websocket, path):
                     response = await esp.send_command({"cmd": "ping"})
                     await websocket.send(json.dumps({"status": "pong", "esp_response": response}))
 
-                elif cmd in ("move", "joystick", "homing", "preset", "stop", "reset", "emergency_stop"):
+                elif cmd in ("move", "joystick", "light", "homing", "preset", "stop", "reset", "emergency_stop"):
                     # Normalizar y reenviar comando
                     payload = {"cmd": cmd}
                     # Añadir campos opcionales según comando
@@ -70,6 +70,11 @@ async def handle_client(websocket, path):
                     elif cmd == "preset":
                         payload["preset"] = data.get("preset")
                         payload["positions"] = data.get("positions")
+                    elif cmd == "light":
+                        payload["brightness"] = data.get("brightness")
+                        payload["colorTemperature"] = data.get("colorTemperature")
+                        payload["orientationX"] = data.get("orientationX")
+                        payload["orientationY"] = data.get("orientationY")
 
                     response = await esp.send_command(payload)
                     await websocket.send(json.dumps({"status": "ok", "cmd": cmd, "esp_response": response}))
