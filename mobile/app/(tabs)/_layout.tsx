@@ -1,5 +1,5 @@
 import { Tabs } from 'expo-router';
-import { Settings, Hand, Home, Gamepad2 } from 'lucide-react-native';
+import { Settings, Hand, Home, Gamepad2, Lightbulb } from 'lucide-react-native';
 import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useWebSocketContext } from '@/contexts/WebSocketContext';
@@ -64,6 +64,15 @@ export default function TabLayout() {
             title: 'Joysticks',
             tabBarIcon: ({ size, color }) => (
               <Gamepad2 size={size} color={color} />
+            ),
+          }}
+        />
+        <Tabs.Screen
+          name="lighting"
+          options={{
+            title: 'Luz',
+            tabBarIcon: ({ size, color }) => (
+              <Lightbulb size={size} color={color} />
             ),
           }}
         />
