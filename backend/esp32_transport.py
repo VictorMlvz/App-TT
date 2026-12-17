@@ -23,7 +23,19 @@ class ESP32Transport:
             return await self.client.send(message)
         self.client.send(json.dumps(message))
         await asyncio.sleep(0.2)
-        return self.client.read_all()
+        lines = self.client.read_all()
+
+        if isinstance(lines, list):
+            for line in reversed(lines):
+                if isinstance(line, str):
+                    try:
+                        parsed = json.loads(line)
+                    except json.JSONDecodeError:
+                        continue
+                    if isinstance(parsed, dict):
+                        return parsed
+
+        return lines
 
     async def close(self):
         if self.mode == "ws":

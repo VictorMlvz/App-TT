@@ -52,7 +52,7 @@ Es el modo predeterminado cuando `ESP32_WS_URI` no está definida:
 
 | Variable | Valor predeterminado | Descripción |
 |---|---:|---|
-| `ESP32_SERIAL_PORT` | `/dev/tty.usbserial-10` | Puerto serial del ESP32 |
+| `ESP32_SERIAL_PORT` | `/dev/cu.usbserial-10` | Puerto serial del ESP32 |
 
 Ejemplo en macOS/Linux:
 

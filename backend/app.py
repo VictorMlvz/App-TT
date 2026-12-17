@@ -15,6 +15,25 @@ esp = ESP32Transport()
 # Almacenar clientes WebSocket activos
 connected_clients = set()
 
+# Los sliders generan objetivos absolutos frecuentes. Conservamos solo el objetivo
+# más reciente por servo y enviamos a frecuencia acotada al ESP32.
+pending_moves = {}
+MOVE_SEND_INTERVAL = 0.033  # 30 Hz
+
+
+async def send_latest_moves():
+    while True:
+        await asyncio.sleep(MOVE_SEND_INTERVAL)
+        if not pending_moves:
+            continue
+
+        for joint, angle in list(pending_moves.items()):
+            pending_moves.pop(joint, None)
+            try:
+                await esp.send_command({"cmd": "move", "joint": joint, "angle": angle})
+            except Exception:
+                logger.exception("Error enviando movimiento coalescido al ESP32")
+
 
 async def handle_client(websocket, path):
     """Manejar conexión de cliente WebSocket"""
@@ -42,6 +61,9 @@ async def handle_client(websocket, path):
                     if cmd == "move":
                         payload["joint"] = data.get("joint")
                         payload["angle"] = data.get("angle")
+                        # Coalescer movimientos, enviando solo el más reciente por servo
+                        pending_moves[payload["joint"]] = payload["angle"]
+                        continue  # No enviar aún, se enviará en send_latest_moves
                     elif cmd == "joystick":
                         payload["type"] = data.get("type")
                         payload["value"] = data.get("value")
@@ -75,11 +97,17 @@ async def main():
     port = int(os.getenv("PORT", "8765"))
     logger.info(f"[*] Iniciando servidor WebSocket en {host}:{port}")
 
+    move_sender_task = asyncio.create_task(send_latest_moves())
     async with serve(handle_client, host, port):
         logger.info("[+] Servidor WebSocket escuchando...")
         try:
             await asyncio.Future()  # Ejecutar indefinidamente
         finally:
+            move_sender_task.cancel()
+            try:
+                await move_sender_task
+            except asyncio.CancelledError:
+                pass
             # Intentar cerrar el transporte si tiene cierre async
             try:
                 await esp.close()

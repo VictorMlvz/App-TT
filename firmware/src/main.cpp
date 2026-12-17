@@ -46,11 +46,17 @@ void sendPositionResponse(AsyncWebSocketClient *client, const char *status, cons
   if (cmd && strcmp(cmd, "move") == 0)
     res["angle"] = angle;
 
-  JsonArray arr = res.createNestedArray("positions");
+  JsonArray positions = res.createNestedArray("positions");
+  JsonArray targets = res.createNestedArray("targets");
   float pos[NUM_SERVOS];
+  float target[NUM_SERVOS];
   Servo.getPositions(pos);
+  Servo.getTargets(target);
   for (int i = 0; i < NUM_SERVOS; ++i)
-    arr.add(pos[i]);
+  {
+    positions.add(pos[i]);
+    targets.add(target[i]);
+  }
   sendJsonToClient(client, res);
 }
 
@@ -111,13 +117,19 @@ void processEmergencyStopCommand(AsyncWebSocketClient *client)
 
 void processPingCommand(AsyncWebSocketClient *client)
 {
-  StaticJsonDocument<256> res;
+  StaticJsonDocument<512> res;
   res["status"] = "pong";
-  JsonArray arr = res.createNestedArray("positions");
+  JsonArray positions = res.createNestedArray("positions");
+  JsonArray targets = res.createNestedArray("targets");
   float pos[NUM_SERVOS];
+  float target[NUM_SERVOS];
   Servo.getPositions(pos);
+  Servo.getTargets(target);
   for (int i = 0; i < NUM_SERVOS; ++i)
-    arr.add(pos[i]);
+  {
+    positions.add(pos[i]);
+    targets.add(target[i]);
+  }
   IPAddress ip = (WiFi.getMode() == WIFI_AP)
                      ? WiFi.softAPIP()
                      : WiFi.localIP();
@@ -264,6 +276,11 @@ void setup()
 void loop()
 {
   static String serialBuffer = "";
+  static uint32_t lastServoUpdateMs = millis();
+  uint32_t nowMs = millis();
+  Servo.updateTargets(nowMs - lastServoUpdateMs);
+  lastServoUpdateMs = nowMs;
+
   while (Serial.available())
   {
     char c = (char)Serial.read();

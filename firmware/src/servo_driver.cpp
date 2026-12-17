@@ -43,6 +43,7 @@ void ServoDriver::begin()
   for (int i = 0; i < NUM_SERVOS; ++i)
   {
     currentAngle[i] = 0.0f;
+    targetAngle[i] = 0.0f;
   }
 
   // Configure LEDC channels and attach GPIO pins
@@ -79,20 +80,10 @@ bool ServoDriver::moveServo(int joint, float angle)
     angle = SERVO_MAX_ANGLE[joint];
   }
 
-  currentAngle[joint] = angle;
+  targetAngle[joint] = angle;
 
-  // Write PWM duty cycle to physical servo
-  uint32_t duty = angleToDuty(angle, joint);
-  int channel = SERVO_CHANNELS[joint];
-
-  Serial.printf("Joint %d | GPIO %d | Channel %d | Duty %lu\n",
-                joint,
-                SERVO_PINS[joint],
-                channel,
-                duty);
-
-  ledcWrite(channel, duty);
-
+  // El objetivo cambia continuamente, mientras el loop interpola hacia él.
+  // Esto evita que un paquete aislado provoque un salto directo del PWM.
   return true;
 }
 
@@ -123,5 +114,38 @@ void ServoDriver::getPositions(float out[NUM_SERVOS])
   for (int i = 0; i < NUM_SERVOS; ++i)
   {
     out[i] = currentAngle[i];
+  }
+}
+
+void ServoDriver::getTargets(float out[NUM_SERVOS])
+{
+  for (int i = 0; i < NUM_SERVOS; ++i)
+  {
+    out[i] = targetAngle[i];
+  }
+}
+
+void ServoDriver::updateTargets(uint32_t elapsedMs)
+{
+  if (elapsedMs == 0)
+    return;
+
+  const float maxStepPerSecond = 60.0f; // máximo de 60°/s
+  const float maxStep = maxStepPerSecond * (elapsedMs / 1000.0f);
+
+  for (int i = 0; i < NUM_SERVOS; ++i)
+  {
+    float difference = targetAngle[i] - currentAngle[i];
+    if (difference > maxStep)
+      difference = maxStep;
+    if (difference < -maxStep)
+      difference = -maxStep;
+
+    if (difference != 0.0f)
+    {
+      currentAngle[i] += difference;
+      uint32_t duty = angleToDuty(currentAngle[i], i);
+      ledcWrite(SERVO_CHANNELS[i], duty);
+    }
   }
 }

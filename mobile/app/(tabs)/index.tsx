@@ -1,8 +1,9 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
+import { useFocusEffect } from '@react-navigation/native';
 import { View, Text, StyleSheet, ScrollView, TouchableOpacity, TextInput, GestureResponderEvent } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { LinearGradient } from 'expo-linear-gradient';
-import { Play, Pause, Square, RotateCw, Wifi, WifiOff, Lightbulb } from 'lucide-react-native';
+import { Wifi, WifiOff, Lightbulb } from 'lucide-react-native';
 import { useWebSocketContext } from '@/contexts/WebSocketContext';
 
 interface JointState {
@@ -13,7 +14,6 @@ interface JointState {
 }
 
 export default function ManualControl() {
-  const [isRunning, setIsRunning] = useState(false);
   const [lampAddress, setLampAddress] = useState('');
 
   const {
@@ -27,48 +27,32 @@ export default function ManualControl() {
   } = useWebSocketContext();
 
   const [joints, setJoints] = useState<JointState[]>([
-    { name: 'Base', angle: 0, min: -180, max: 180 },
-    { name: 'Hombro', angle: 45, min: -90, max: 90 },
-    { name: 'Codo', angle: -30, min: -135, max: 135 },
-    { name: 'Muñeca 1', angle: 0, min: -180, max: 180 },
-    { name: 'Muñeca 2', angle: 0, min: -90, max: 90 },
+    { name: 'Base', angle: 0, min: -150, max: 150 },
+    { name: 'Hombro', angle: 0, min: -90, max: 90 },
+    { name: 'Codo', angle: 0, min: -90, max: 90 },
+    { name: 'Muñeca', angle: 0, min: -90, max: 90 },
+    { name: 'Gripper', angle: 0, min: 0, max: 100 },
   ]);
 
   const sliderWidths = useRef<Record<number, number>>({});
-
-  const setJointAngle = (index: number, angle: number) => {
-    setJoints(prev => {
-      const joint = prev[index];
-      if (!joint) return prev;
-
-      const boundedAngle = Math.max(joint.min, Math.min(joint.max, angle));
-      const nextAngle = Math.round(boundedAngle * 10) / 10;
-
-      if (nextAngle === joint.angle) return prev;
-
-      const updated = prev.map((item, i) =>
-        i === index ? { ...item, angle: nextAngle } : item
-      );
-      send({ cmd: 'move', joint: index, angle: nextAngle });
-      return updated;
-    });
-  };
+  const isManualScreenFocused = useRef(false);
+  const latestJointAngles = useRef<number[]>([0, 0, 0, 0, 0]);
+  const dirtyJoints = useRef<Set<number>>(new Set());
+  const lastSentAngles = useRef<number[]>([NaN, NaN, NaN, NaN, NaN]);
 
   const updateJointAngle = (index: number, delta: number) => {
-    setJoints(prev => {
-      const updated = prev.map((joint, i) => {
-        if (i !== index) return joint;
-        return { ...joint, angle: Math.max(joint.min, Math.min(joint.max, joint.angle + delta)) };
-      });
-      send({ cmd: 'move', joint: index, angle: updated[index].angle });
-      return updated;
-    });
+    setJoints(prev => prev.map((joint, i) => {
+      if (i !== index) return joint;
+      const nextAngle = Math.round(Math.max(joint.min, Math.min(joint.max, joint.angle + delta)) * 10) / 10;
+      latestJointAngles.current[index] = nextAngle;
+      dirtyJoints.current.add(index);
+      return { ...joint, angle: nextAngle };
+    }));
   };
 
   const updateJointFromTouch = (index: number, event: GestureResponderEvent) => {
     const width = sliderWidths.current[index];
     const locationX = event.nativeEvent.locationX;
-
     if (!width || !Number.isFinite(locationX)) return;
 
     setJoints(prev => {
@@ -76,16 +60,12 @@ export default function ManualControl() {
       if (!joint) return prev;
 
       const percentage = Math.max(0, Math.min(1, locationX / width));
-      const angle = joint.min + percentage * (joint.max - joint.min);
-      const nextAngle = Math.round(angle * 10) / 10;
-
+      const nextAngle = Math.round((joint.min + percentage * (joint.max - joint.min)) * 10) / 10;
       if (nextAngle === joint.angle) return prev;
 
-      const updated = prev.map((item, i) =>
-        i === index ? { ...item, angle: nextAngle } : item
-      );
-      send({ cmd: 'move', joint: index, angle: nextAngle });
-      return updated;
+      latestJointAngles.current[index] = nextAngle;
+      dirtyJoints.current.add(index);
+      return prev.map((item, i) => i === index ? { ...item, angle: nextAngle } : item);
     });
   };
 
@@ -107,16 +87,57 @@ export default function ManualControl() {
     connect(address);
   };
 
-  const handleEmergencyStop = () => {
-    send({ cmd: 'emergency_stop' });
-    setIsRunning(false);
-  };
-
   const connectionButtonColor = () => {
     if (isConnected) return '#EF4444';
     if (isConnecting) return '#F59E0B';
     return '#10B981';
   };
+
+  // Restart references on focus
+  useFocusEffect(
+    React.useCallback(() => {
+      isManualScreenFocused.current = true;
+      latestJointAngles.current = [0, 0, 0, 0, 0];
+      dirtyJoints.current.clear();
+      lastSentAngles.current = [NaN, NaN, NaN, NaN, NaN];
+      setJoints(prev => prev.map(joint => ({ ...joint, angle: 0 })));
+
+      return () => {
+        isManualScreenFocused.current = false;
+        latestJointAngles.current = [0, 0, 0, 0, 0];
+        dirtyJoints.current.clear();
+        lastSentAngles.current = [NaN, NaN, NaN, NaN, NaN];
+        setJoints(prev => prev.map(joint => ({ ...joint, angle: 0 })));
+      };
+    }, [])
+  );
+
+  useEffect(() => {
+    if (!isConnected) return;
+
+    const interval = setInterval(() => {
+      if (!isManualScreenFocused.current) return;
+
+      dirtyJoints.current.forEach(index => {
+        const angle = latestJointAngles.current[index];
+        if (!Number.isFinite(angle) || lastSentAngles.current[index] === angle) return;
+
+        if (send({ cmd: 'move', joint: index, angle })) {
+          lastSentAngles.current[index] = angle;
+          dirtyJoints.current.delete(index);
+        }
+      });
+    }, 33);
+
+    const statusInterval = setInterval(() => {
+      send({ cmd: 'ping' });
+    }, 500);
+
+    return () => {
+      clearInterval(interval);
+      clearInterval(statusInterval);
+    };
+  }, [isConnected, send]);
 
   return (
     <View style={styles.container}>
@@ -207,29 +228,6 @@ export default function ManualControl() {
           </View>
         </View>
 
-        {/* ── Control Buttons ── */}
-        <View style={styles.controlButtons}>
-          <TouchableOpacity
-            style={[styles.controlButton, { backgroundColor: isRunning ? '#EF4444' : '#10B981' }]}
-            onPress={() => setIsRunning(r => !r)}
-          >
-            {isRunning ? <Pause size={20} color="white" /> : <Play size={20} color="white" />}
-            <Text style={styles.controlButtonText}>{isRunning ? 'Pausar' : 'Iniciar'}</Text>
-          </TouchableOpacity>
-
-          <TouchableOpacity style={[styles.controlButton, { backgroundColor: '#F59E0B' }]}
-            onPress={() => send({ cmd: 'stop' })}>
-            <Square size={20} color="white" />
-            <Text style={styles.controlButtonText}>Parar</Text>
-          </TouchableOpacity>
-
-          <TouchableOpacity style={[styles.controlButton, { backgroundColor: '#6366F1' }]}
-            onPress={() => send({ cmd: 'reset' })}>
-            <RotateCw size={20} color="white" />
-            <Text style={styles.controlButtonText}>Reset</Text>
-          </TouchableOpacity>
-        </View>
-
         {/* ── Joint Controls ── */}
         <View style={styles.jointsContainer}>
           <Text style={styles.sectionTitle}>Control de Articulaciones</Text>
@@ -292,21 +290,6 @@ export default function ManualControl() {
             </View>
           ))}
         </View>
-
-        {/* ── WebSocket Protocol Preview ── */}
-        {isConnected && (
-          <View style={styles.protocolCard}>
-            <Text style={styles.protocolTitle}>Ultimo mensaje enviado</Text>
-            <Text style={styles.protocolCode}>
-              {JSON.stringify({ cmd: 'move', joint: 0, angle: joints[0].angle }, null, 2)}
-            </Text>
-          </View>
-        )}
-
-        {/* ── Emergency Stop ── */}
-        <TouchableOpacity style={styles.emergencyStop} onPress={handleEmergencyStop}>
-          <Text style={styles.emergencyText}>PARADA DE EMERGENCIA</Text>
-        </TouchableOpacity>
 
         <View style={{ height: 20 }} />
       </ScrollView>
@@ -394,109 +377,71 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   connectedText: { fontSize: 12, fontWeight: '500', color: '#10B981', flex: 1 },
-  // Control buttons
-  controlButtons: { flexDirection: 'row', justifyContent: 'space-between', marginBottom: 24 },
-  controlButton: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingVertical: 15,
-    borderRadius: 12,
-    marginHorizontal: 5,
-  },
-  controlButtonText: { color: 'white', fontWeight: '600', marginLeft: 8 },
-  // Joints
-  sectionTitle: { fontSize: 20, fontWeight: 'bold', color: '#1F2937', marginBottom: 20 },
-  jointsContainer: { marginBottom: 24 },
+  // Joints control
+  jointsContainer: { marginTop: 24 },
+  sectionTitle: { fontSize: 18, fontWeight: '600', color: '#1F2937', marginBottom: 16 },
   jointCard: {
     backgroundColor: 'white',
     borderRadius: 12,
-    padding: 20,
-    marginBottom: 15,
+    padding: 16,
+    marginBottom: 16,
     shadowColor: '#000',
     shadowOffset: { width: 0, height: 2 },
     shadowOpacity: 0.1,
     shadowRadius: 4,
     elevation: 3,
   },
-  jointHeader: {
+  jointHeader: { flexDirection: 'row', justifyContent: 'space-between', marginBottom: 12 },
+  jointName: { fontSize: 16, fontWeight: '500', color: '#1F2937' },
+  jointValue: { fontSize: 16, fontWeight: '500', color: '#4B5563' },
+  jointControls: {
     flexDirection: 'row',
-    justifyContent: 'space-between',
     alignItems: 'center',
-    marginBottom: 15,
+    justifyContent: 'space-between',
+    marginBottom: 12,
   },
-  jointName: { fontSize: 18, fontWeight: '600', color: '#1F2937' },
-  jointValue: { fontSize: 18, fontWeight: 'bold', color: '#2563EB' },
-  jointControls: { flexDirection: 'row', alignItems: 'center', marginBottom: 10 },
   jointButton: {
-    backgroundColor: '#E5E7EB',
-    paddingVertical: 8,
-    paddingHorizontal: 12,
-    borderRadius: 8,
-    marginHorizontal: 2,
-  },
-  jointButtonText: { fontSize: 12, fontWeight: '600', color: '#374151' },
-  jointSliderContainer: { flex: 1, marginHorizontal: 15 },
-  jointSlider: {
-    height: 28,
-    backgroundColor: 'transparent',
-    borderRadius: 14,
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    backgroundColor: '#F3F4F6',
+    alignItems: 'center',
     justifyContent: 'center',
   },
+  jointButtonText: { fontSize: 14, fontWeight: '600', color: '#2563EB' },
+  jointSliderContainer: {
+    flex: 1,
+    height: 8,
+    borderRadius: 4,
+    backgroundColor: '#E5E7EB',
+    overflow: 'hidden',
+    marginHorizontal: 8,
+  },
+  jointSlider: {
+    height: '100%',
+    borderRadius: 4,
+    backgroundColor: 'transparent',
+  },
   jointSliderFill: {
-    height: 6,
+    height: '100%',
+    borderRadius: 4,
     backgroundColor: '#2563EB',
-    borderRadius: 3,
-    position: 'absolute',
-    left: 0,
-    top: 11,
   },
   jointSliderThumb: {
-    width: 20,
-    height: 20,
-    backgroundColor: '#2563EB',
-    borderRadius: 10,
     position: 'absolute',
-    top: 4,
-    marginLeft: -10,
+    width: 16,
+    height: 16,
+    borderRadius: 8,
+    backgroundColor: 'white',
     borderWidth: 2,
-    borderColor: 'white',
-    shadowColor: '#2563EB',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.4,
-    shadowRadius: 3,
-    elevation: 3,
+    borderColor: '#2563EB',
+    top: 50,
+    marginTop: -8,
   },
-  jointLimits: { flexDirection: 'row', justifyContent: 'space-between', marginTop: 5 },
-  limitText: { fontSize: 12, color: '#6B7280' },
-  // Protocol preview
-  protocolCard: {
-    backgroundColor: '#1F2937',
-    borderRadius: 12,
-    padding: 16,
-    marginBottom: 24,
+  jointLimits: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    marginTop: 8,
   },
-  protocolTitle: {
-    fontSize: 12,
-    fontWeight: '600',
-    color: '#9CA3AF',
-    marginBottom: 8,
-    textTransform: 'uppercase',
-    letterSpacing: 0.8,
-  },
-  protocolCode: {
-    fontFamily: 'Courier New',
-    fontSize: 12,
-    color: '#34D399',
-    lineHeight: 18,
-  },
-  // Emergency
-  emergencyStop: {
-    backgroundColor: '#DC2626',
-    paddingVertical: 20,
-    borderRadius: 12,
-    alignItems: 'center',
-  },
-  emergencyText: { color: 'white', fontSize: 18, fontWeight: 'bold' },
+  limitText: { fontSize: 12, fontWeight: '500', color: '#4B5563' },
 });

@@ -4,7 +4,8 @@
 #include <Arduino.h>
 #include "servo_config.h"
 
-class ServoDriver {
+class ServoDriver
+{
 public:
   void begin();
   bool moveServo(int joint, float angle); // returns true if commanded (angle clamped if needed)
@@ -12,10 +13,12 @@ public:
   void homeAll();
   void emergencyStop();
   void getPositions(float out[NUM_SERVOS]);
-  
-  //void writeServoPwm(int joint, uint32_t duty); // write PWM duty cycle directly to servo pin
+  void getTargets(float out[NUM_SERVOS]);
+  void updateTargets(uint32_t elapsedMs);
+
 private:
   float currentAngle[NUM_SERVOS];
+  float targetAngle[NUM_SERVOS];
   int pwmChannel[NUM_SERVOS];
   uint32_t dutyMax();
   uint32_t angleToDuty(float angle, int joint);
